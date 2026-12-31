@@ -1,0 +1,6 @@
+#!/bin/sh
+# Đăng ký icon ra màn hình chính
+uicache -p /var/jb/Applications/XoalogoHTPN.app >/dev/null 2>&1 || uicache -a >/dev/null 2>&1 || true
+# Đóng app Ảnh để gỡ nút nổi của bản cũ
+killall MobileSlideShow >/dev/null 2>&1 || true
+exit 0

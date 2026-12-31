@@ -28,7 +28,8 @@ jobs:
           make package FINALPACKAGE=1 PACKAGE_VERSION="$VERSION"
           ls -l packages
           mkdir /tmp/d && cd /tmp/d && ar -x "$GITHUB_WORKSPACE"/packages/*.deb && tar -xf control.tar.* && cat control && tar -xvf data.tar.*
-          D="$(find . -name "*.dylib")"; lipo -info "$D"; otool -arch arm64e -L "$D"
+          ldid -e var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
+          lipo -info var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
       - uses: actions/upload-artifact@v4
         with:
           name: XoalogoHTPN-rootless

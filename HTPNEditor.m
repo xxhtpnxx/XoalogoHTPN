@@ -144,16 +144,29 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 @end
 
 @implementation HTPNEditor
-- (instancetype)initWithAssetIDs:(NSArray<NSString *> *)ids {
+- (instancetype)initWithAssets:(NSArray<PHAsset *> *)assets {
     if ((self = [super initWithNibName:nil bundle:nil])) {
-        NSMutableDictionary *byID = [NSMutableDictionary dictionary];
-        for (PHAsset *a in [PHAsset fetchAssetsWithLocalIdentifiers:ids options:nil]) byID[a.localIdentifier] = a;
-        NSMutableArray *list = [NSMutableArray array];
+        _assets = [assets copy];
         _strokes = [NSMutableArray array];
-        for (NSString *i in ids) if (byID[i]) { [list addObject:byID[i]]; [_strokes addObject:[NSMutableArray array]]; }
-        _assets = list;
+        for (NSUInteger i = 0; i < assets.count; i++) [_strokes addObject:[NSMutableArray array]];
     }
     return self;
+}
+
+// Vuốt từ mép trái sẽ đụng với nét tô nên tắt cử chỉ quay lại ở màn này.
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    self.navigationController.interactivePopGestureRecognizer.enabled = NO;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.navigationController setToolbarHidden:NO animated:animated];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (!self.isMovingFromParentViewController) return;
+    self.navigationController.interactivePopGestureRecognizer.enabled = YES;
+    [self.navigationController setToolbarHidden:YES animated:animated];
 }
 
 - (UIBarButtonItem *)icon:(NSString *)name label:(NSString *)label action:(SEL)a {
@@ -165,7 +178,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Ảnh khác" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá hết" style:UIBarButtonItemStyleDone target:self action:@selector(run)];
 
     self.scroll = [UIScrollView new];
@@ -197,7 +210,6 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
                            [self icon:@"arrow.uturn.backward" label:@"Hoàn tác" action:@selector(undo)], gap(),
                            [[UIBarButtonItem alloc] initWithTitle:@"Áp dụng cho tất cả" style:UIBarButtonItemStylePlain target:self action:@selector(applyAll)], gap(),
                            [self icon:@"chevron.right" label:@"Ảnh sau" action:@selector(next)] ];
-    self.navigationController.toolbarHidden = NO;
     if (self.assets.count) [self show:0];
     else { self.title = @"Không mở được ảnh"; self.navigationItem.rightBarButtonItem.enabled = NO; }
 }
@@ -259,7 +271,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 - (void)next { [self show:self.index + 1]; }
 - (void)undo { [self.canvas.strokes removeLastObject]; [self.canvas setNeedsDisplay]; }
 - (void)brushChanged { self.canvas.brush = self.slider.value; }
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)close { [self.navigationController popViewControllerAnimated:YES]; }
 
 - (void)alert:(NSString *)t message:(NSString *)m {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:t message:m preferredStyle:UIAlertControllerStyleAlert];
@@ -294,6 +306,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 - (void)process:(NSArray<PHAsset *> *)jobs masks:(NSArray<NSArray<HTPNStroke *> *> *)masks progress:(UIAlertController *)p {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSUInteger ok = 0, fail = 0;
+        NSString *why = nil;
         // Lần lượt từng ảnh: ảnh 48MP rất tốn RAM nên không chạy song song.
         for (NSUInteger i = 0; i < jobs.count && !self.cancelled; i++) @autoreleasepool {
             PHImageRequestOptions *o = [PHImageRequestOptions new];
@@ -304,6 +317,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
             [PHImageManager.defaultManager requestImageDataAndOrientationForAsset:jobs[i] options:o resultHandler:^(NSData *d, NSString *uti, CGImagePropertyOrientation ori, NSDictionary *info) { data = d; }];
             NSData *out = data ? HTPNProcess(data, masks[i]) : nil;
             BOOL saved = NO;
+            NSError *err = nil;
             if (out) {
                 PHAsset *orig = jobs[i];
                 // Lưu thành ảnh mới, ảnh gốc giữ nguyên.
@@ -312,13 +326,17 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
                     [r addResourceWithType:PHAssetResourceTypePhoto data:out options:nil];
                     r.creationDate = orig.creationDate;
                     r.location = orig.location;
-                } error:nil];
+                } error:&err];
             }
-            if (saved) ok++; else fail++;
+            if (saved) ok++;
+            else {
+                fail++;
+                if (!why) why = !data ? @"không tải được ảnh gốc" : !out ? @"không xoá được vùng này (vùng tô quá lớn?)" : (err.localizedDescription ?: @"không lưu được");
+            }
             dispatch_async(dispatch_get_main_queue(), ^{ p.message = [NSString stringWithFormat:@"%lu/%lu", (unsigned long)i + 1, (unsigned long)jobs.count]; });
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *m = [NSString stringWithFormat:@"Đã lưu %lu ảnh mới%@. Ảnh gốc vẫn giữ nguyên.", (unsigned long)ok, fail ? [NSString stringWithFormat:@", lỗi %lu ảnh", (unsigned long)fail] : @""];
+            NSString *m = [NSString stringWithFormat:@"Đã lưu %lu ảnh mới%@. Ảnh gốc vẫn giữ nguyên.", (unsigned long)ok, fail ? [NSString stringWithFormat:@", lỗi %lu ảnh: %@", (unsigned long)fail, why] : @""];
             void (^done)(void) = ^{ [self alert:self.cancelled ? @"Đã dừng" : @"Xong" message:m]; };
             if (self.presentedViewController == p) [p dismissViewControllerAnimated:YES completion:done];
             else done();

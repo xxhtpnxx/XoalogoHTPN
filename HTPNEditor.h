@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <Photos/Photos.h>
 @interface HTPNEditor : UIViewController
-- (instancetype)initWithAssetIDs:(NSArray<NSString *> *)ids;
+- (instancetype)initWithAssets:(NSArray<PHAsset *> *)assets;
 @end
