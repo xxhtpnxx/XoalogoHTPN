@@ -200,6 +200,8 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
 - (void)apply:(HTPNFilter)f {
     self.filter = f;
     [self styleChips];
+    [self.view layoutIfNeeded];
+    [self.bar scrollRectToVisible:CGRectInset(self.chips.arrangedSubviews[f].frame, -12, 0) animated:YES]; // nút đang chọn không bị khuất
     if (!self.deniedButton.hidden) return; // chưa có quyền xem ảnh
     [self reload];
     [self.grid setContentOffset:CGPointMake(0, -self.grid.adjustedContentInset.top) animated:NO];
