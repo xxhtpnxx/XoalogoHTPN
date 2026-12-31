@@ -1,8 +1,8 @@
 Package: com.htpn.xoalogohtpn
 Name: XoalogoHTPN
-Version: 0.3.0
+Version: 0.4.0
 Architecture: iphoneos-arm
-Description: App xoá logo và vật thể trên nhiều ảnh cùng lúc.
+Description: App xoá logo và làm nét nhiều ảnh cùng lúc bằng AI chạy offline.
 Maintainer: HTPN
 Author: HTPN
 Section: Utilities

@@ -8,7 +8,33 @@ permissions:
 concurrency:
   group: build-${{ github.ref }}
 jobs:
+  # Chuyển model làm nét sang Core ML cho iOS 16 (chỉ làm lại khi script đổi).
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: c
+        with:
+          path: Sharp.mlpackage
+          key: sharp-${{ hashFiles('tools/convert_sr.py') }}
+      - uses: actions/setup-python@v5
+        if: steps.c.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.11'
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: |
+          pip install -q "numpy<2" torch==2.4.0 --extra-index-url https://download.pytorch.org/whl/cpu
+          pip install -q coremltools==8.1
+          python tools/convert_sr.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sharp-model
+          path: Sharp.mlpackage
+          retention-days: 3
+
   build:
+    needs: model
     runs-on: macos-15-intel # ít phải chờ hơn máy chip M
     env:
       THEOS: ${{ github.workspace }}/theos
@@ -24,18 +50,23 @@ jobs:
         with:
           path: LaMa.mlpackage
           key: lama-d0541f60
+      - uses: actions/download-artifact@v4
+        with:
+          name: sharp-model
+          path: Sharp.mlpackage
       - name: Tai model AI
         run: |
           bash get_model.sh
+          xcrun coremlcompiler metadata Sharp.mlpackage | grep -A8 availability
           xcrun coremlcompiler metadata LaMa.mlpackage | grep -vi '"generatedClassName"' | head -90
           ls -lR Resources/LaMa.mlmodelc
           head -c 300 Resources/LaMa.mlmodelc/model.mil || true
       - name: Thu AI tren anh mau
         run: |
-          clang++ -std=c++14 -O2 -fobjc-arc -o /tmp/lt tests/lama_test.mm HTPNLama.mm Inpaint.cpp -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO
-          mkdir -p /tmp/mac && xcrun coremlcompiler compile LaMa.mlpackage /tmp/mac
-          /tmp/lt /tmp/mac/LaMa.mlmodelc tests
-          for n in ai nhanh; do echo "IMG $n $(base64 -i /tmp/$n.jpg | tr -d '\n')"; done
+          clang++ -std=c++14 -O2 -fobjc-arc -o /tmp/lt tests/lama_test.mm HTPNLama.mm HTPNSharp.mm Inpaint.cpp -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO
+          mkdir -p /tmp/mac && xcrun coremlcompiler compile LaMa.mlpackage /tmp/mac && xcrun coremlcompiler compile Sharp.mlpackage /tmp/mac
+          /tmp/lt /tmp/mac/LaMa.mlmodelc tests /tmp/mac/Sharp.mlmodelc
+          for n in ai nhanh net; do echo "IMG $n $(base64 -i /tmp/$n.jpg | tr -d '\n')"; done
       - name: Build
         run: |
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
@@ -50,7 +81,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${GITHUB_RUN_NUMBER}" packages/*.deb \
-            --target "$GITHUB_SHA" \
-            --title "Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Tự động build từ ${GITHUB_SHA::7}"
+          # GitHub đôi khi trả lỗi 500 với file lớn: xoá bản dở rồi thử lại.
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          for i in 1 2 3 4 5; do
+            gh release create "$TAG" packages/*.deb \
+              --target "$GITHUB_SHA" \
+              --title "Build ${GITHUB_RUN_NUMBER}" \
+              --notes "Tự động build từ ${GITHUB_SHA::7}" && exit 0
+            gh release delete "$TAG" --yes --cleanup-tag || true
+            sleep $((i * 15))
+          done
+          exit 1

@@ -1,5 +1,6 @@
 #import "HTPNPicker.h"
 #import "HTPNEditor.h"
+#import "HTPNBatch.h"
 
 @interface HTPNCell : UICollectionViewCell
 @property (nonatomic, strong) UIImageView *photo;
@@ -31,11 +32,14 @@
 }
 @end
 
-@interface HTPNPicker () <UICollectionViewDataSource, UICollectionViewDelegate>
+@interface HTPNPicker () <UICollectionViewDataSource, UICollectionViewDelegate, PHPhotoLibraryChangeObserver>
 @property (nonatomic, strong) PHFetchResult<PHAsset *> *assets;
 @property (nonatomic, strong) UICollectionView *grid;
 @property (nonatomic, strong) UIButton *deniedButton;
 @property (nonatomic) BOOL needsReload;
+@property (nonatomic) BOOL observing;
+@property (nonatomic, strong) UIBarButtonItem *eraseItem;
+@property (nonatomic, strong) UIBarButtonItem *sharpItem;
 @end
 
 @implementation HTPNPicker
@@ -43,7 +47,11 @@
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Bỏ chọn" style:UIBarButtonItemStylePlain target:self action:@selector(clear)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Tiếp" style:UIBarButtonItemStyleDone target:self action:@selector(next)];
+    self.eraseItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá logo" style:UIBarButtonItemStyleDone target:self action:@selector(next)];
+    self.sharpItem = [[UIBarButtonItem alloc] initWithTitle:@"Làm nét AI" style:UIBarButtonItemStyleDone target:self action:@selector(sharpen)];
+    UIBarButtonItem *(^gap)(void) = ^{ return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]; };
+    self.toolbarItems = @[ gap(), self.eraseItem, gap(), self.sharpItem, gap() ];
+    self.navigationController.toolbarHidden = NO;
 
     CGFloat side = floor((MIN(self.view.bounds.size.width, self.view.bounds.size.height) - 4) / 3);
     UICollectionViewFlowLayout *l = [UICollectionViewFlowLayout new];
@@ -90,7 +98,9 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             BOOL ok = st == PHAuthorizationStatusAuthorized || st == PHAuthorizationStatusLimited;
             self.deniedButton.hidden = ok;
-            if (ok) [self reload];
+            if (!ok) return;
+            if (!self.observing) { self.observing = YES; [PHPhotoLibrary.sharedPhotoLibrary registerChangeObserver:self]; }
+            [self reload];
         });
     }];
 }
@@ -104,6 +114,12 @@
     [self refresh];
 }
 
+- (void)photoLibraryDidChange:(PHChange *)change {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.assets && [change changeDetailsForFetchResult:self.assets] && !self.grid.indexPathsForSelectedItems.count) [self reload];
+    });
+}
+
 - (void)openSettings {
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
 }
@@ -114,7 +130,7 @@
 - (void)refresh {
     NSUInteger n = self.grid.indexPathsForSelectedItems.count;
     self.title = n ? [NSString stringWithFormat:@"Đã chọn %lu", (unsigned long)n] : @"Chọn ảnh";
-    self.navigationItem.rightBarButtonItem.enabled = n > 0;
+    self.eraseItem.enabled = self.sharpItem.enabled = n > 0;
     self.navigationItem.leftBarButtonItem.enabled = n > 0;
 }
 
@@ -145,12 +161,24 @@
     [self refresh];
 }
 
-- (void)next {
-    NSMutableArray<PHAsset *> *picked = [NSMutableArray array];
+- (NSArray<PHAsset *> *)picked {
+    NSMutableArray<PHAsset *> *list = [NSMutableArray array];
     for (NSIndexPath *ip in [self.grid.indexPathsForSelectedItems sortedArrayUsingSelector:@selector(compare:)])
-        [picked addObject:[self assetAt:ip.item]];
-    if (!picked.count) return;
+        [list addObject:[self assetAt:ip.item]];
+    return list;
+}
+
+- (void)next {
+    NSArray<PHAsset *> *list = [self picked];
+    if (!list.count) return;
     self.needsReload = YES;
-    [self.navigationController pushViewController:[[HTPNEditor alloc] initWithAssets:picked] animated:YES];
+    [self.navigationController pushViewController:[[HTPNEditor alloc] initWithAssets:list] animated:YES];
+}
+
+- (void)sharpen {
+    NSArray<PHAsset *> *list = [self picked];
+    if (!list.count) return;
+    [self clear]; // bỏ chọn để lưới tự cập nhật khi có ảnh mới
+    [HTPNBatch run:list strokes:nil useAI:NO sharpen:YES from:self];
 }
 @end

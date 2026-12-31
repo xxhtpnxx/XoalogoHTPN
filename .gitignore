@@ -4,3 +4,6 @@ theos/
 .DS_Store
 LaMa.mlpackage/
 Resources/LaMa.mlmodelc/
+Sharp.mlpackage/
+Resources/Sharp.mlmodelc/
+*.pth
