@@ -1,6 +1,6 @@
 Package: com.htpn.xoalogohtpn
 Name: XoalogoHTPN
-Version: 0.1.0
+Version: 0.1.1
 Architecture: iphoneos-arm
 Description: Xoá logo và vật thể trên nhiều ảnh cùng lúc, ngay trong app Ảnh.
 Maintainer: HTPN

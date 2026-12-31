@@ -1,10 +1,19 @@
 #import <UIKit/UIKit.h>
-#import <Photos/Photos.h>
-#import <PhotosUI/PhotosUI.h>
 #import "HTPNEditor.h"
+#import "HTPNPicker.h"
+
+static NSString *HTPNLogPath(void) {
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:@"XoalogoHTPN.log"];
+}
+static NSUncaughtExceptionHandler *HTPNOldHandler;
+static void HTPNOnException(NSException *e) {
+    NSString *s = [NSString stringWithFormat:@"%@: %@\n%@", e.name, e.reason, [e.callStackSymbols componentsJoinedByString:@"\n"]];
+    if ([s containsString:@"HTPN"]) [s writeToFile:HTPNLogPath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (HTPNOldHandler) HTPNOldHandler(e);
+}
 
 // Chỉ dùng API công khai, không hook class riêng của app Ảnh.
-@interface HTPNLauncher : NSObject <PHPickerViewControllerDelegate>
+@interface HTPNLauncher : NSObject
 @property (nonatomic, strong) UIButton *button;
 @end
 
@@ -59,29 +68,47 @@
 }
 
 - (void)open {
-    PHPickerConfiguration *c = [[PHPickerConfiguration alloc] initWithPhotoLibrary:PHPhotoLibrary.sharedPhotoLibrary];
-    c.selectionLimit = 0; // không giới hạn
-    c.filter = [PHPickerFilter imagesFilter];
-    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:c];
-    p.delegate = self;
-    [[self top] presentViewController:p animated:YES completion:nil];
+    @try {
+        HTPNPicker *p = [HTPNPicker new];
+        UINavigationController *n = [[UINavigationController alloc] initWithRootViewController:p];
+        n.modalPresentationStyle = UIModalPresentationFullScreen;
+        __weak UINavigationController *wn = n;
+        p.onDone = ^(NSArray<NSString *> *ids) {
+            [wn setViewControllers:@[ [[HTPNEditor alloc] initWithAssetIDs:ids] ] animated:YES];
+        };
+        [[self top] presentViewController:n animated:YES completion:nil];
+    } @catch (NSException *e) {
+        [self showLog:[NSString stringWithFormat:@"%@: %@", e.name, e.reason]];
+    }
 }
 
-- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    NSMutableArray<NSString *> *ids = [NSMutableArray array];
-    for (PHPickerResult *r in results) if (r.assetIdentifier) [ids addObject:r.assetIdentifier];
-    [picker dismissViewControllerAnimated:YES completion:^{
-        if (!ids.count) return;
-        UINavigationController *n = [[UINavigationController alloc] initWithRootViewController:[[HTPNEditor alloc] initWithAssetIDs:ids]];
-        n.modalPresentationStyle = UIModalPresentationFullScreen;
-        [[self top] presentViewController:n animated:YES completion:nil];
-    }];
+- (void)showLog:(NSString *)log {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"XoalogoHTPN gặp lỗi" message:log.length > 600 ? [log substringToIndex:600] : log preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sao chép lỗi" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = log; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    [[self top] presentViewController:a animated:YES completion:nil];
+}
+
+// Lỗi của lần chạy trước (nếu app bị văng) được hiện lại một lần. Chỉ lưu trên máy.
+- (void)showLastCrash {
+    NSString *path = HTPNLogPath();
+    NSString *log = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (!log.length) return;
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    [self showLog:log];
 }
 @end
 
 __attribute__((constructor)) static void HTPNInit(void) {
     void (^go)(NSNotification *) = ^(NSNotification *n) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [[HTPNLauncher shared] attach]; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [[HTPNLauncher shared] attach];
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{
+                HTPNOldHandler = NSGetUncaughtExceptionHandler();
+                NSSetUncaughtExceptionHandler(HTPNOnException);
+                [[HTPNLauncher shared] showLastCrash];
+            });
+        });
     };
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:go];
 }
