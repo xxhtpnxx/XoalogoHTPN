@@ -1,7 +1,12 @@
 name: Build deb
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
 jobs:
   build:
     runs-on: macos-latest
@@ -16,9 +21,22 @@ jobs:
       - name: Build
         run: |
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
-          make package FINALPACKAGE=1
+          # Mỗi lần build có số riêng (0.1.1-3) để DebHTPN nhận ra bản mới.
+          VERSION="$(sed -n 's/^Version: *//p' control | tr -d '\r')-${GITHUB_RUN_NUMBER}"
+          make package FINALPACKAGE=1 PACKAGE_VERSION="$VERSION"
+          ls -l packages
+          mkdir /tmp/d && cd /tmp/d && ar -x "$GITHUB_WORKSPACE"/packages/*.deb && tar -xf control.tar.* && cat control && tar -xvf data.tar.*
+          D="$(find . -name "*.dylib")"; lipo -info "$D"; otool -arch arm64e -L "$D"
       - uses: actions/upload-artifact@v4
         with:
           name: XoalogoHTPN-rootless
           path: packages/*.deb
           if-no-files-found: error
+      - name: Dua deb len Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}" packages/*.deb \
+            --target "$GITHUB_SHA" \
+            --title "Build ${GITHUB_RUN_NUMBER}" \
+            --notes "Tự động build từ ${GITHUB_SHA::7}"
