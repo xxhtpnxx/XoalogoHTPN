@@ -9,7 +9,7 @@ concurrency:
   group: build-${{ github.ref }}
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel # ít phải chờ hơn máy chip M
     env:
       THEOS: ${{ github.workspace }}/theos
     steps:
