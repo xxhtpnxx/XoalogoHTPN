@@ -20,6 +20,22 @@ jobs:
           chmod +x /usr/local/bin/ldid
           HOMEBREW_NO_AUTO_UPDATE=1 brew install make
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+      - uses: actions/cache@v4
+        with:
+          path: LaMa.mlpackage
+          key: lama-d0541f60
+      - name: Tai model AI
+        run: |
+          bash get_model.sh
+          xcrun coremlcompiler metadata LaMa.mlpackage | grep -vi '"generatedClassName"' | head -90
+          ls -lR Resources/LaMa.mlmodelc
+          head -c 300 Resources/LaMa.mlmodelc/model.mil || true
+      - name: Thu AI tren anh mau
+        run: |
+          clang++ -std=c++14 -O2 -fobjc-arc -o /tmp/lt tests/lama_test.mm HTPNLama.mm Inpaint.cpp -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO
+          mkdir -p /tmp/mac && xcrun coremlcompiler compile LaMa.mlpackage /tmp/mac
+          /tmp/lt /tmp/mac/LaMa.mlmodelc tests
+          for n in ai nhanh; do echo "IMG $n $(base64 -i /tmp/$n.jpg | tr -d '\n')"; done
       - name: Build
         run: |
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
@@ -30,11 +46,6 @@ jobs:
           mkdir /tmp/d && cd /tmp/d && ar -x "$GITHUB_WORKSPACE"/packages/*.deb && tar -xf control.tar.* && cat control && tar -xvf data.tar.*
           ldid -e var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
           lipo -info var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
-      - uses: actions/upload-artifact@v4
-        with:
-          name: XoalogoHTPN-rootless
-          path: packages/*.deb
-          if-no-files-found: error
       - name: Dua deb len Release
         env:
           GH_TOKEN: ${{ github.token }}

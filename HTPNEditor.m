@@ -2,6 +2,7 @@
 #import <Photos/Photos.h>
 #import <ImageIO/ImageIO.h>
 #import "Inpaint.h"
+#import "HTPNLama.h"
 
 // Nét cọ lưu theo tỉ lệ 0..1 nên dùng lại được cho ảnh khác kích thước.
 @interface HTPNStroke : NSObject
@@ -73,7 +74,8 @@ static void HTPNDrawStrokes(CGContextRef c, NSArray<HTPNStroke *> *strokes, CGSi
 #pragma mark - Xử lý ảnh
 
 // Trả về JPEG đã xoá, giữ metadata và không gian màu. nil nếu lỗi.
-static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
+// model nil: dùng cách nhanh (PatchMatch).
+static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel *model, NSError **error) {
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!src) return nil;
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
@@ -99,11 +101,15 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
     NSData *result = nil;
     if (ctx && mc) {
         CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+        CGImageRelease(img); img = NULL; // trả bớt RAM trước khi chạy AI
         CGContextTranslateCTM(mc, 0, h); CGContextScaleCTM(mc, 1, -1); // gốc toạ độ trên-trái như UIKit
         CGContextSetGrayStrokeColor(mc, 1, 1);
         HTPNDrawStrokes(mc, strokes, CGSizeMake(w, h));
         CGContextFlush(mc);
-        if (HTPNInpaint(CGBitmapContextGetData(ctx), (int)w, (int)h, (int)(w * 4), mask)) {
+        uint8_t *px = CGBitmapContextGetData(ctx);
+        BOOL done = model ? HTPNLamaInpaint(model, px, (int)w, (int)h, (int)(w * 4), mask, error)
+                          : HTPNInpaint(px, (int)w, (int)h, (int)(w * 4), mask) != 0;
+        if (done) {
             CGImageRef out = CGBitmapContextCreateImage(ctx);
             NSMutableDictionary *meta = [NSMutableDictionary dictionaryWithDictionary:props ?: @{}];
             meta[(__bridge id)kCGImagePropertyOrientation] = @1;
@@ -140,6 +146,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 @property (nonatomic, strong) UIImageView *imageView;
 @property (nonatomic, strong) HTPNCanvas *canvas;
 @property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) UISegmentedControl *mode;
 @property (nonatomic) BOOL cancelled;
 @end
 
@@ -205,6 +212,11 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
     [self.slider addTarget:self action:@selector(brushChanged) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.slider];
 
+    self.mode = [[UISegmentedControl alloc] initWithItems:@[ @"AI đẹp", @"Nhanh" ]];
+    self.mode.selectedSegmentIndex = [NSUserDefaults.standardUserDefaults integerForKey:@"mode"] == 1 ? 1 : 0;
+    [self.mode addTarget:self action:@selector(modeChanged) forControlEvents:UIControlEventValueChanged];
+    [self.view addSubview:self.mode];
+
     UIBarButtonItem *(^gap)(void) = ^{ return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]; };
     self.toolbarItems = @[ [self icon:@"chevron.left" label:@"Ảnh trước" action:@selector(prev)], gap(),
                            [self icon:@"arrow.uturn.backward" label:@"Hoàn tác" action:@selector(undo)], gap(),
@@ -218,7 +230,8 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
     [super viewDidLayoutSubviews];
     CGRect r = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
     self.slider.frame = CGRectMake(CGRectGetMinX(r) + 24, CGRectGetMaxY(r) - 44, r.size.width - 48, 40);
-    r.size.height -= 48;
+    self.mode.frame = CGRectMake(CGRectGetMinX(r) + 24, CGRectGetMaxY(r) - 80, r.size.width - 48, 32);
+    r.size.height -= 88;
     if (CGSizeEqualToSize(r.size, self.laidOut)) return;
     self.laidOut = r.size;
     self.scroll.zoomScale = 1;
@@ -270,6 +283,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 - (void)prev { [self show:self.index - 1]; }
 - (void)next { [self show:self.index + 1]; }
 - (void)undo { [self.canvas.strokes removeLastObject]; [self.canvas setNeedsDisplay]; }
+- (void)modeChanged { [NSUserDefaults.standardUserDefaults setInteger:self.mode.selectedSegmentIndex forKey:@"mode"]; }
 - (void)brushChanged { self.canvas.brush = self.slider.value; }
 - (void)close { [self.navigationController popViewControllerAnimated:YES]; }
 
@@ -304,9 +318,30 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
 }
 
 - (void)process:(NSArray<PHAsset *> *)jobs masks:(NSArray<NSArray<HTPNStroke *> *> *)masks progress:(UIAlertController *)p {
+    BOOL useAI = self.mode.selectedSegmentIndex == 0;
+    if (useAI) p.message = @"Đang nạp AI, lần đầu hơi lâu...";
+    UIApplication.sharedApplication.idleTimerDisabled = YES; // giữ màn hình sáng, GPU không chạy được dưới nền
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSUInteger ok = 0, fail = 0;
         NSString *why = nil;
+        NSURL *modelURL = [NSBundle.mainBundle URLForResource:@"LaMa" withExtension:@"mlmodelc"];
+        MLModel *model = nil;
+        BOOL onCPU = NO;
+        if (useAI) {
+            NSError *e = nil;
+            model = modelURL ? HTPNLamaLoad(modelURL, NO, &e) : nil;
+            if (!model && modelURL) { model = HTPNLamaLoad(modelURL, YES, &e); onCPU = YES; }
+            if (!model) {
+                NSString *m = [NSString stringWithFormat:@"%@\nBạn có thể chuyển sang chế độ Nhanh.", e.localizedDescription ?: @"Thiếu file AI trong app."];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIApplication.sharedApplication.idleTimerDisabled = NO;
+                    void (^show)(void) = ^{ [self alert:@"Không nạp được AI" message:m]; };
+                    if (self.presentedViewController == p) [p dismissViewControllerAnimated:YES completion:show]; else show();
+                });
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ p.message = [NSString stringWithFormat:@"0/%lu", (unsigned long)jobs.count]; });
+        }
         // Lần lượt từng ảnh: ảnh 48MP rất tốn RAM nên không chạy song song.
         for (NSUInteger i = 0; i < jobs.count && !self.cancelled; i++) @autoreleasepool {
             PHImageRequestOptions *o = [PHImageRequestOptions new];
@@ -315,9 +350,13 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
             o.version = PHImageRequestOptionsVersionCurrent;
             __block NSData *data = nil;
             [PHImageManager.defaultManager requestImageDataAndOrientationForAsset:jobs[i] options:o resultHandler:^(NSData *d, NSString *uti, CGImagePropertyOrientation ori, NSDictionary *info) { data = d; }];
-            NSData *out = data ? HTPNProcess(data, masks[i]) : nil;
             BOOL saved = NO;
             NSError *err = nil;
+            NSData *out = data ? HTPNProcess(data, masks[i], model, &err) : nil;
+            if (data && !out && model && !onCPU) { // GPU lỗi thì chuyển hẳn sang CPU, chậm hơn nhưng chắc
+                MLModel *cpu = HTPNLamaLoad(modelURL, YES, NULL);
+                if (cpu) { model = cpu; onCPU = YES; err = nil; out = HTPNProcess(data, masks[i], model, &err); }
+            }
             if (out) {
                 PHAsset *orig = jobs[i];
                 // Lưu thành ảnh mới, ảnh gốc giữ nguyên.
@@ -331,11 +370,12 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes) {
             if (saved) ok++;
             else {
                 fail++;
-                if (!why) why = !data ? @"không tải được ảnh gốc" : !out ? @"không xoá được vùng này (vùng tô quá lớn?)" : (err.localizedDescription ?: @"không lưu được");
+                if (!why) why = !data ? @"không tải được ảnh gốc" : !out ? (err.localizedDescription ?: @"không xoá được vùng này (vùng tô quá lớn?)") : (err.localizedDescription ?: @"không lưu được");
             }
             dispatch_async(dispatch_get_main_queue(), ^{ p.message = [NSString stringWithFormat:@"%lu/%lu", (unsigned long)i + 1, (unsigned long)jobs.count]; });
         }
         dispatch_async(dispatch_get_main_queue(), ^{
+            UIApplication.sharedApplication.idleTimerDisabled = NO;
             NSString *m = [NSString stringWithFormat:@"Đã lưu %lu ảnh mới%@. Ảnh gốc vẫn giữ nguyên.", (unsigned long)ok, fail ? [NSString stringWithFormat:@", lỗi %lu ảnh: %@", (unsigned long)fail, why] : @""];
             void (^done)(void) = ^{ [self alert:self.cancelled ? @"Đã dừng" : @"Xong" message:m]; };
             if (self.presentedViewController == p) [p dismissViewControllerAnimated:YES completion:done];

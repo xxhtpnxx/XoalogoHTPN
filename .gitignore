@@ -2,3 +2,5 @@
 packages/
 theos/
 .DS_Store
+LaMa.mlpackage/
+Resources/LaMa.mlmodelc/
