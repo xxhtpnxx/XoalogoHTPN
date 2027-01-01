@@ -1,22 +1,25 @@
 #import "HTPNRunSheet.h"
+#import "HTPNPreview.h"
 
 @interface HTPNRunSheet ()
 @property (nonatomic) BOOL erase;
-@property (nonatomic, copy) void (^start)(NSInteger, NSInteger);
-@property (nonatomic, strong) UISegmentedControl *sharp, *size;
+@property (nonatomic, strong) NSArray<HTPNSource *> *sources;
+@property (nonatomic, copy) void (^start)(HTPNJob *);
+@property (nonatomic, strong) UISegmentedControl *light, *color, *sharp, *size;
 @property (nonatomic, strong) UILabel *note;
 @end
 
 static const NSInteger kSides[] = { 0, 2048, 1280 };
 
 @implementation HTPNRunSheet
-+ (void)show:(NSUInteger)count erase:(BOOL)erase from:(UIViewController *)vc start:(void (^)(NSInteger, NSInteger))start {
++ (void)show:(NSArray<HTPNSource *> *)sources erase:(BOOL)erase from:(UIViewController *)vc start:(void (^)(HTPNJob *))start {
     HTPNRunSheet *s = [HTPNRunSheet new];
     s.erase = erase;
+    s.sources = sources;
     s.start = start;
-    s.title = [NSString stringWithFormat:erase ? @"Xoá logo %lu ảnh" : @"Xử lý %lu ảnh", (unsigned long)count];
+    s.title = [NSString stringWithFormat:erase ? @"Xoá logo %lu ảnh" : @"Làm đẹp %lu ảnh", (unsigned long)sources.count];
     UINavigationController *n = [[UINavigationController alloc] initWithRootViewController:s];
-    n.sheetPresentationController.detents = @[ [UISheetPresentationControllerDetent mediumDetent] ];
+    n.sheetPresentationController.detents = @[ [UISheetPresentationControllerDetent largeDetent] ];
     [vc presentViewController:n animated:YES completion:nil];
 }
 
@@ -42,13 +45,20 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Huỷ" style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Chạy" style:UIBarButtonItemStyleDone target:self action:@selector(go)];
-    self.sharp = [self choices:@[ @"Không", @"Giữ cỡ", @"x2", @"x3", @"x4", @"x5" ] key:@"sharp" fallback:self.erase ? 0 : 2];
+    self.light = [self choices:HTPNPreview.lightNames key:@"light" fallback:0];
+    self.color = [self choices:HTPNPreview.colorNames key:@"color" fallback:0];
+    self.sharp = [self choices:@[ @"Không", @"Giữ cỡ", @"x2", @"x3", @"x4", @"x5" ] key:@"sharp" fallback:0];
     self.size = [self choices:@[ @"Gốc", @"FB, Zalo 2048", @"Nhẹ 1280" ] key:@"size" fallback:0];
     self.note = [self label:@"" small:YES];
-    UIStackView *s = [[UIStackView alloc] initWithArrangedSubviews:@[ [self label:@"Làm nét bằng AI" small:NO], self.sharp, [self label:@"Cỡ ảnh lưu ra (cạnh dài, px)" small:NO], self.size, self.note ]];
+    UIButton *look = [UIButton buttonWithType:UIButtonTypeSystem];
+    [look setTitle:@"Xem trước sáng và màu ›" forState:UIControlStateNormal];
+    look.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    look.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [look addTarget:self action:@selector(preview) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *s = [[UIStackView alloc] initWithArrangedSubviews:@[ [self label:@"Làm sáng" small:NO], self.light, [self label:@"Chỉnh màu (khử ám đèn)" small:NO], self.color, look, [self label:@"Làm nét bằng AI" small:NO], self.sharp, [self label:@"Cỡ ảnh lưu ra (cạnh dài, px)" small:NO], self.size, self.note ]];
     s.axis = UILayoutConstraintAxisVertical;
     s.spacing = 10;
-    [s setCustomSpacing:26 afterView:self.sharp];
+    for (UIView *v in @[ self.light, look, self.sharp ]) [s setCustomSpacing:24 afterView:v];
     [s setCustomSpacing:18 afterView:self.size];
     s.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:s];
@@ -58,11 +68,28 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     [self changed];
 }
 
+- (void)preview {
+    HTPNPreview *p = [HTPNPreview new];
+    p.sources = self.sources;
+    p.light = self.light.selectedSegmentIndex;
+    p.color = self.color.selectedSegmentIndex;
+    if (!p.light && !p.color) { // chưa chọn gì thì xem thử mức tự động
+        p.light = p.color = 1;
+        self.light.selectedSegmentIndex = self.color.selectedSegmentIndex = 1;
+        [self changed];
+    }
+    __weak typeof(self) ws = self;
+    p.onChange = ^(NSInteger l, NSInteger c) { ws.light.selectedSegmentIndex = l; ws.color.selectedSegmentIndex = c; [ws changed]; };
+    p.onRun = ^{ if (ws.navigationItem.rightBarButtonItem.enabled) [ws go]; else [ws.navigationController popViewControllerAnimated:YES]; };
+    [self.navigationController pushViewController:p animated:YES];
+}
+
 - (void)changed {
     NSInteger f = self.sharp.selectedSegmentIndex, z = self.size.selectedSegmentIndex;
-    self.navigationItem.rightBarButtonItem.enabled = self.erase || f > 0 || z > 0;
+    BOOL tone = self.light.selectedSegmentIndex > 0 || self.color.selectedSegmentIndex > 0;
+    self.navigationItem.rightBarButtonItem.enabled = self.erase || tone || f > 0 || z > 0;
     NSString *t = @"Ảnh gốc luôn được giữ nguyên.";
-    if (f == 0 && z == 0 && !self.erase) t = @"Chọn làm nét hoặc đổi cỡ để chạy.";
+    if (!self.navigationItem.rightBarButtonItem.enabled) t = @"Chọn ít nhất một mục để chạy.";
     else if (f >= 2 && z > 0) t = @"Đang chọn cả phóng to lẫn thu nhỏ: ảnh ra không vượt quá cỡ bên dưới.";
     else if (f >= 4) t = @"x4, x5 hợp với ảnh nhỏ, mờ. File ra rất nặng và chạy lâu; ảnh chụp 12MP trở lên sẽ tự hạ mức phóng.";
     else if (f >= 2) t = @"Ảnh to ra và nét hơn, file nặng hơn. Hợp với ảnh tải từ Zalo, Facebook.";
@@ -74,7 +101,13 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     NSInteger f = self.sharp.selectedSegmentIndex, z = self.size.selectedSegmentIndex;
     [NSUserDefaults.standardUserDefaults setInteger:f forKey:[self key:@"sharp"]];
     [NSUserDefaults.standardUserDefaults setInteger:z forKey:[self key:@"size"]];
-    void (^start)(NSInteger, NSInteger) = self.start;
-    [self dismissViewControllerAnimated:YES completion:^{ start(f, kSides[z]); }];
+    [NSUserDefaults.standardUserDefaults setInteger:self.light.selectedSegmentIndex forKey:[self key:@"light"]];
+    [NSUserDefaults.standardUserDefaults setInteger:self.color.selectedSegmentIndex forKey:[self key:@"color"]];
+    HTPNJob *j = [HTPNJob new];
+    j.sources = self.sources;
+    j.light = self.light.selectedSegmentIndex; j.color = self.color.selectedSegmentIndex;
+    j.sharpen = f; j.maxSide = kSides[z];
+    void (^start)(HTPNJob *) = self.start;
+    [self dismissViewControllerAnimated:YES completion:^{ start(j); }];
 }
 @end

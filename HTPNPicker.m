@@ -61,7 +61,7 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Bỏ chọn" style:UIBarButtonItemStylePlain target:self action:@selector(clear)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Chọn hết" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllShown)];
     self.eraseItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá logo" style:UIBarButtonItemStyleDone target:self action:@selector(next)];
-    self.sharpItem = [[UIBarButtonItem alloc] initWithTitle:@"Làm nét, đổi cỡ" style:UIBarButtonItemStyleDone target:self action:@selector(sharpen)];
+    self.sharpItem = [[UIBarButtonItem alloc] initWithTitle:@"Làm đẹp ảnh" style:UIBarButtonItemStyleDone target:self action:@selector(sharpen)];
     UIBarButtonItem *(^gap)(void) = ^{ return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]; };
     self.toolbarItems = @[ gap(), self.eraseItem, gap(), self.sharpItem, gap() ];
     self.navigationController.toolbarHidden = NO;
@@ -166,18 +166,14 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
         self.needsReload = YES;
         [nav setViewControllers:@[ self, [[HTPNEditor alloc] initWithSources:fresh] ] animated:YES];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Làm nét, đổi cỡ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self process:fresh]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Làm đẹp: sáng, màu, nét, cỡ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self process:fresh]; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Bỏ qua" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [HTPNInbox remove:fresh]; }]];
     [nav presentViewController:a animated:YES completion:nil];
 }
 
 - (void)process:(NSArray<HTPNSource *> *)list {
     UINavigationController *nav = self.navigationController;
-    [HTPNRunSheet show:list.count erase:NO from:nav start:^(NSInteger sharpen, NSInteger maxSide) {
-        HTPNJob *j = [HTPNJob new];
-        j.sources = list; j.sharpen = sharpen; j.maxSide = maxSide;
-        [HTPNBatch run:j from:nav];
-    }];
+    [HTPNRunSheet show:list erase:NO from:nav start:^(HTPNJob *j) { [HTPNBatch run:j from:nav]; }];
 }
 
 - (void)askAndReload {

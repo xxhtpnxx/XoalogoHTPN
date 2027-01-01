@@ -1,6 +1,7 @@
 #import "HTPNBatch.h"
 #import <ImageIO/ImageIO.h>
 #import "Inpaint.h"
+#import "Light.h"
 #import "HTPNLama.h"
 #import "HTPNSharp.h"
 
@@ -50,7 +51,8 @@ void HTPNDrawStrokes(CGContextRef c, NSArray<HTPNStroke *> *strokes, CGSize size
 
 // Trả về JPEG đã xoá, giữ metadata và không gian màu. nil nếu lỗi.
 // model nil: dùng cách nhanh (PatchMatch).
-static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel *model, MLModel *sharp, NSInteger factor, NSInteger maxSide, BOOL *limited, NSError **error) {
+static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel *model, MLModel *sharp, HTPNJob *job, BOOL *limited, NSError **error) {
+    NSInteger factor = job.sharpen, maxSide = job.maxSide;
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!src) return nil;
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
@@ -88,6 +90,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel
         if (done) {
             if (mc) { CGContextRelease(mc); mc = NULL; }
             free(mask); mask = NULL;
+            HTPNEnhance(px, (int)w, (int)h, (int)(w * 4), (int)job.light, (int)job.color); // trước khi làm nét, để AI khử luôn hạt nổi lên
             uint8_t *big = NULL;
             if (sharp) {
                 int W = 0, H = 0;
@@ -197,7 +200,7 @@ static id HTPNRead(NSString *name) {
         }
         [use addObject:ids];
     }
-    NSMutableDictionary *d = [@{ @"src": src, @"ai": @(self.useAI), @"sharp": @(self.sharpen), @"max": @(self.maxSide) } mutableCopy];
+    NSMutableDictionary *d = [@{ @"src": src, @"ai": @(self.useAI), @"sharp": @(self.sharpen), @"light": @(self.light), @"color": @(self.color), @"max": @(self.maxSide) } mutableCopy];
     if (self.strokes) { d[@"pool"] = pool; d[@"use"] = use; }
     [self saveProgress];
     HTPNWrite(d, @"job.plist");
@@ -241,6 +244,7 @@ static id HTPNRead(NSString *name) {
         }
         j.strokes = all;
     }
+    j.light = [d[@"light"] integerValue]; j.color = [d[@"color"] integerValue];
     j.useAI = [d[@"ai"] boolValue]; j.sharpen = [d[@"sharp"] integerValue]; j.maxSide = [d[@"max"] integerValue];
     j.next = [g[@"next"] unsignedIntegerValue]; j.ok = [g[@"ok"] unsignedIntegerValue]; j.fail = [g[@"fail"] unsignedIntegerValue];
     j.tries = [g[@"tries"] unsignedIntegerValue]; j.limited = [g[@"limited"] unsignedIntegerValue];
@@ -331,7 +335,7 @@ static void HTPNWaitActive(void) { while (HTPNInBackground) [NSThread sleepForTi
                 for (int k = 0; data && k < 4; k++) {
                     NSUInteger bg = HTPNBackgroundCount;
                     err = nil;
-                    out = HTPNProcess(data, erase ? job.strokes[i] : nil, lama, sharp, job.sharpen, job.maxSide, &limited, &err);
+                    out = HTPNProcess(data, erase ? job.strokes[i] : nil, lama, sharp, job, &limited, &err);
                     if (out || !err) break;
                     if (bg != HTPNBackgroundCount) { HTPNWaitActive(); load(onCPU); continue; } // hỏng vì app xuống nền: làm lại
                     if (onCPU) break;

@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
-// Bảng chọn trước khi chạy: mức làm nét và cỡ ảnh lưu ra. Nhớ lựa chọn lần trước.
+#import "HTPNBatch.h"
+// Bảng chọn trước khi chạy: sáng, màu, làm nét, cỡ ảnh. Nhớ lựa chọn lần trước.
 @interface HTPNRunSheet : UIViewController
-+ (void)show:(NSUInteger)count erase:(BOOL)erase from:(UIViewController *)vc start:(void (^)(NSInteger sharpen, NSInteger maxSide))start;
+// start nhận một việc đã điền sẵn ảnh và các lựa chọn; bên gọi chỉ thêm vùng xoá nếu có.
++ (void)show:(NSArray<HTPNSource *> *)sources erase:(BOOL)erase from:(UIViewController *)vc start:(void (^)(HTPNJob *job))start;
 @end

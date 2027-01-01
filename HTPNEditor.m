@@ -297,12 +297,10 @@
     for (NSUInteger i = 0; i < self.assets.count; i++)
         if (self.strokes[i].count) { [jobs addObject:self.assets[i]]; [masks addObject:[self.strokes[i] copy]]; }
     if (!jobs.count) { [self alert:@"Chưa tô vùng nào" message:@"Tô hoặc chạm vào vật cần xoá trước."]; return; }
-    [HTPNRunSheet show:jobs.count erase:YES from:self start:^(NSInteger sharpen, NSInteger maxSide) {
+    [HTPNRunSheet show:jobs erase:YES from:self start:^(HTPNJob *j) {
         dispatch_async(self.aiQueue, ^{ self.segmenter = nil; self.encoded = -1; }); // nhường RAM cho AI xoá
-        HTPNJob *j = [HTPNJob new];
-        j.sources = jobs; j.strokes = masks;
+        j.strokes = masks;
         j.useAI = self.mode.selectedSegmentIndex == 0;
-        j.sharpen = sharpen; j.maxSide = maxSide;
         [HTPNBatch run:j from:self];
     }];
 }

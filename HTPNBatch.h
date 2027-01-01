@@ -16,6 +16,8 @@ void HTPNDrawStrokes(CGContextRef c, NSArray<HTPNStroke *> *strokes, CGSize size
 @property (nonatomic, strong) NSArray<HTPNSource *> *sources;
 @property (nonatomic, strong) NSArray<NSArray<HTPNStroke *> *> *strokes; // nil: không xoá gì
 @property (nonatomic) BOOL useAI;
+@property (nonatomic) NSInteger light;   // xem Light.h
+@property (nonatomic) NSInteger color;
 @property (nonatomic) NSInteger sharpen; // 0: không, 1: giữ cỡ, 2..5: phóng to
 @property (nonatomic) NSInteger maxSide; // 0: giữ cỡ
 // Tiến độ, lưu sau mỗi ảnh để chạy tiếp được khi app bị tắt giữa chừng.
