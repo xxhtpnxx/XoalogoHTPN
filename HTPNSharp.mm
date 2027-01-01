@@ -13,11 +13,14 @@ static int mirrorAt(int v, int n) {
     return v < n ? v : p - v;
 }
 
-uint8_t *HTPNSharpen(MLModel *model, const uint8_t *px, int w, int h, int st, int *ow, int *oh, NSError **error) {
-    bool big = max(w, h) > LIMIT;
-    double k = big ? (double)LIMIT / max(w, h) : 1;             // thu ảnh lớn về 2048 trước khi đưa vào AI
+uint8_t *HTPNSharpen(MLModel *model, const uint8_t *px, int w, int h, int st, int factor, int *ow, int *oh, NSError **error) {
+    // Ảnh quá lớn thì hạ mức phóng cho vừa bộ nhớ.
+    double f = min((double)max(1, min(5, factor)), sqrt(80e6 / ((double)w * h)));
+    if (f < 1.3) f = 1;
+    bool big = f == 1 && max(w, h) > LIMIT;
+    double k = big ? (double)LIMIT / max(w, h) : 1;             // giữ cỡ: thu ảnh lớn về 2048 trước khi đưa vào AI
     int iw = max(1, (int)lround(w * k)), ih = max(1, (int)lround(h * k));
-    int W = big ? w : w * 2, H = big ? h : h * 2;
+    int W = (int)lround(w * f), H = (int)lround(h * f);
     std::vector<uint8_t> small;
     const uint8_t *in = px; int ist = st;
     if (big) {
@@ -52,18 +55,24 @@ uint8_t *HTPNSharpen(MLModel *model, const uint8_t *px, int w, int h, int st, in
         int X0 = (int)((int64_t)tx * W / iw), X1 = min(W, (int)((int64_t)min(tx + CORE, iw) * W / iw));
         int Y0 = (int)((int64_t)ty * H / ih), Y1 = min(H, (int)((int64_t)min(ty + CORE, ih) * H / ih));
         for (int y = Y0; y < Y1; y++) for (int x = X0; x < X1; x++) {
+            uint8_t *d = res + ((size_t)y * W + x) * 4; d[3] = 255;
+            if (sx < 1.6) { // x3, x4, x5: nội suy để không bị răng cưa
+                double u = min(max((x + 0.5) * sx - 0.5 - (tx - PAD) * UP, 0.0), T * UP - 1.0), v = min(max((y + 0.5) * sy - 0.5 - (ty - PAD) * UP, 0.0), T * UP - 1.0);
+                int X = (int)u, Y = (int)v, X2 = min(X + 1, T * UP - 1), Y2 = min(Y + 1, T * UP - 1); float a = u - X, b = v - Y;
+                const uint8_t *p = o + Y * os + X * 4, *p1 = o + Y * os + X2 * 4, *p2 = o + Y2 * os + X * 4, *p3 = o + Y2 * os + X2 * 4;
+                for (int q = 0; q < 3; q++) d[q] = (uint8_t)((p[2-q] * (1 - a) + p1[2-q] * a) * (1 - b) + (p2[2-q] * (1 - a) + p3[2-q] * a) * b + 0.5f);
+                continue;
+            }
             int u0 = (int)(x * sx) - (tx - PAD) * UP, u1 = max(u0 + 1, (int)((x + 1) * sx) - (tx - PAD) * UP);
             int v0 = (int)(y * sy) - (ty - PAD) * UP, v1 = max(v0 + 1, (int)((y + 1) * sy) - (ty - PAD) * UP);
             u0 = min(max(u0, 0), T * UP - 1); v0 = min(max(v0, 0), T * UP - 1); u1 = min(max(u1, u0 + 1), T * UP); v1 = min(max(v1, v0 + 1), T * UP);
             int c[3] = { 0, 0, 0 }, n = (u1 - u0) * (v1 - v0);
             for (int j = v0; j < v1; j++) for (int i = u0; i < u1; i++) { const uint8_t *s = o + j * os + i * 4; c[0] += s[2]; c[1] += s[1]; c[2] += s[0]; }
-            uint8_t *d = res + ((size_t)y * W + x) * 4;
             for (int q = 0; q < 3; q++) {
                 int v = (c[q] + n / 2) / n;
                 // Ảnh lớn: trộn lại 40% ảnh gốc để giữ chi tiết thật.
                 d[q] = big ? (uint8_t)((v * 6 + px[(size_t)y * st + (size_t)x * 4 + q] * 4 + 5) / 10) : (uint8_t)v;
             }
-            d[3] = 255;
         }
         CVPixelBufferUnlockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
     }

@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#import <Photos/Photos.h>
+#import "HTPNSource.h"
 @interface HTPNEditor : UIViewController
-- (instancetype)initWithAssets:(NSArray<PHAsset *> *)assets;
+- (instancetype)initWithSources:(NSArray<HTPNSource *> *)sources;
 @end

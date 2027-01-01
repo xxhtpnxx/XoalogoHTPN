@@ -2,6 +2,7 @@
 #import "HTPNEditor.h"
 #import "HTPNBatch.h"
 #import "HTPNDateRange.h"
+#import "HTPNRunSheet.h"
 
 typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFilterYesterday, HTPNFilterWeek, HTPNFilterMonth, HTPNFilterRange };
 
@@ -41,6 +42,8 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
 @property (nonatomic, strong) UIButton *deniedButton;
 @property (nonatomic) BOOL needsReload;
 @property (nonatomic) BOOL observing;
+@property (nonatomic) BOOL askedResume;
+@property (nonatomic, strong) NSMutableSet<NSString *> *offered; // ảnh nhận về đã hỏi trong lần mở này
 @property (nonatomic) HTPNFilter filter;
 @property (nonatomic, strong) NSDate *rangeFrom;
 @property (nonatomic, strong) NSDate *rangeTo;
@@ -58,7 +61,7 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Bỏ chọn" style:UIBarButtonItemStylePlain target:self action:@selector(clear)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Chọn hết" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllShown)];
     self.eraseItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá logo" style:UIBarButtonItemStyleDone target:self action:@selector(next)];
-    self.sharpItem = [[UIBarButtonItem alloc] initWithTitle:@"Làm nét AI" style:UIBarButtonItemStyleDone target:self action:@selector(sharpen)];
+    self.sharpItem = [[UIBarButtonItem alloc] initWithTitle:@"Làm nét, đổi cỡ" style:UIBarButtonItemStyleDone target:self action:@selector(sharpen)];
     UIBarButtonItem *(^gap)(void) = ^{ return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]; };
     self.toolbarItems = @[ gap(), self.eraseItem, gap(), self.sharpItem, gap() ];
     self.navigationController.toolbarHidden = NO;
@@ -122,9 +125,59 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
     self.needsReload = NO;
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self checkPending];
+}
+
 // Có thể vừa chụp hoặc lưu ảnh mới ở app khác. Đang chọn dở thì không tải lại để khỏi mất lựa chọn.
 - (void)becameActive {
     if (self.navigationController.topViewController == self && !self.grid.indexPathsForSelectedItems.count) [self askAndReload];
+    [self checkPending];
+}
+
+// Việc đang chờ: ảnh vừa nhận từ app khác, rồi tới loạt ảnh làm dở lần trước.
+- (void)checkPending {
+    UINavigationController *nav = self.navigationController;
+    if (HTPNBatch.running || nav.presentedViewController || !self.viewIfLoaded.window && nav.topViewController == self) return;
+    if (!self.observing) return; // chưa có quyền xem ảnh, tải xong sẽ gọi lại
+    [HTPNInbox collect];
+    HTPNJob *job = [HTPNJob saved];
+    NSMutableArray<HTPNSource *> *fresh = [NSMutableArray array];
+    NSSet *inJob = [NSSet setWithArray:[[job.sources valueForKey:@"file"] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", NSNull.null]] ?: @[]];
+    if (!self.offered) self.offered = [NSMutableSet set];
+    for (NSString *n in HTPNInbox.names) if (![inJob containsObject:n] && ![self.offered containsObject:n]) [fresh addObject:[HTPNSource file:n]];
+    if (fresh.count) { [self offer:fresh]; return; }
+    if (!job || self.askedResume) return;
+    self.askedResume = YES;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Còn việc làm dở" message:[NSString stringWithFormat:@"Lần trước đã xong %lu/%lu ảnh. Chạy tiếp phần còn lại?", (unsigned long)job.next, (unsigned long)job.sources.count] preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Chạy tiếp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [HTPNBatch run:job from:nav]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bỏ hẳn" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [HTPNJob discardSaved]; }]];
+    [nav presentViewController:a animated:YES completion:nil];
+}
+
+- (void)offer:(NSArray<HTPNSource *> *)fresh {
+    UINavigationController *nav = self.navigationController;
+    for (HTPNSource *s in fresh) [self.offered addObject:s.file];
+    NSString *m = nav.topViewController == self ? @"Bạn muốn làm gì với các ảnh này?" : @"Mở các ảnh này sẽ đóng những ảnh đang tô dở.";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Vừa nhận %lu ảnh", (unsigned long)fresh.count] message:m preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xoá logo, vật thể" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        self.needsReload = YES;
+        [nav setViewControllers:@[ self, [[HTPNEditor alloc] initWithSources:fresh] ] animated:YES];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Làm nét, đổi cỡ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self process:fresh]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Bỏ qua" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [HTPNInbox remove:fresh]; }]];
+    [nav presentViewController:a animated:YES completion:nil];
+}
+
+- (void)process:(NSArray<HTPNSource *> *)list {
+    UINavigationController *nav = self.navigationController;
+    [HTPNRunSheet show:list.count erase:NO from:nav start:^(NSInteger sharpen, NSInteger maxSide) {
+        HTPNJob *j = [HTPNJob new];
+        j.sources = list; j.sharpen = sharpen; j.maxSide = maxSide;
+        [HTPNBatch run:j from:nav];
+    }];
 }
 
 - (void)askAndReload {
@@ -135,6 +188,7 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
             if (!ok) return;
             if (!self.observing) { self.observing = YES; [PHPhotoLibrary.sharedPhotoLibrary registerChangeObserver:self]; }
             [self reload];
+            [self checkPending];
         });
     }];
 }
@@ -286,13 +340,12 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
     NSArray<PHAsset *> *list = [self picked];
     if (!list.count) return;
     self.needsReload = YES;
-    [self.navigationController pushViewController:[[HTPNEditor alloc] initWithAssets:list] animated:YES];
+    [self.navigationController pushViewController:[[HTPNEditor alloc] initWithSources:[HTPNSource assets:list]] animated:YES];
 }
 
 - (void)sharpen {
     NSArray<PHAsset *> *list = [self picked];
     if (!list.count) return;
-    [self clear]; // bỏ chọn để lưới tự cập nhật khi có ảnh mới
-    [HTPNBatch run:list strokes:nil useAI:NO sharpen:YES from:self];
+    [self process:[HTPNSource assets:list]];
 }
 @end

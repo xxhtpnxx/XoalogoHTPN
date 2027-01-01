@@ -2,6 +2,7 @@
 #import "../HTPNLama.h"
 #import "../Inpaint.h"
 #import "../HTPNSharp.h"
+#import "../HTPNSegment.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #include <vector>
@@ -46,7 +47,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         CGContextRef lo = load([dir stringByAppendingPathComponent:@"small.jpg"]);
         int lw = (int)CGBitmapContextGetWidth(lo), lh = (int)CGBitmapContextGetHeight(lo), W = 0, H = 0;
         NSDate *t = NSDate.date;
-        uint8_t *r = HTPNSharpen(sm, (uint8_t *)CGBitmapContextGetData(lo), lw, lh, lw * 4, &W, &H, &e);
+        uint8_t *r = HTPNSharpen(sm, (uint8_t *)CGBitmapContextGetData(lo), lw, lh, lw * 4, 2, &W, &H, &e);
         if (!r || W != w || H != h) { NSLog(@"sharp fail %@ %d %d", e, W, H); return 1; }
         CGContextRef up = CGBitmapContextCreate(NULL, w, h, 8, w * 4, CGBitmapContextGetColorSpace(lo), CGBitmapContextGetBitmapInfo(lo));
         CGContextSetInterpolationQuality(up, kCGInterpolationHigh); CGContextDrawImage(up, CGRectMake(0, 0, w, h), CGBitmapContextCreateImage(lo));
@@ -62,9 +63,41 @@ int main(int argc, char **argv) { @autoreleasepool {
         save(cut, @"/tmp/net.jpg");
         // Ảnh lớn hơn 2048px phải giữ nguyên cỡ
         std::vector<uint8_t> bigImg((size_t)2600 * 300 * 4, 128);
-        uint8_t *g = HTPNSharpen(sm, bigImg.data(), 2600, 300, 2600 * 4, &W, &H, &e);
+        uint8_t *g = HTPNSharpen(sm, bigImg.data(), 2600, 300, 2600 * 4, 1, &W, &H, &e);
         printf("RESULT big %d %d mid=%d\n", W, H, g ? g[(150 * 2600 + 1300) * 4] : -1);
         if (!g || W != 2600 || H != 300 || abs(g[(150 * 2600 + 1300) * 4] - 128) > 6) return 1;
+    }
+    { // Phóng x3, x5 trên một mảnh nhỏ: đúng cỡ và không lệch so với ảnh gốc
+        MLModel *sm = HTPNLamaLoad([NSURL fileURLWithPath:@(argv[3])], YES, &e);
+        CGContextRef lo = load([dir stringByAppendingPathComponent:@"small.jpg"]);
+        int lw = (int)CGBitmapContextGetWidth(lo); const uint8_t *src = (const uint8_t *)CGBitmapContextGetData(lo) + (300 * lw + 500) * 4;
+        for (int f = 3; f <= 5; f += 2) {
+            int W = 0, H = 0; uint8_t *r = HTPNSharpen(sm, src, 300, 200, lw * 4, f, &W, &H, &e); double d = 0;
+            if (!r || W != 300 * f || H != 200 * f) { NSLog(@"x%d fail %@ %d %d", f, e, W, H); return 1; }
+            for (int y = 0; y < 200; y++) for (int x = 0; x < 300; x++) d += abs(r[((y * f + f / 2) * W + x * f + f / 2) * 4] - src[(y * lw + x) * 4]);
+            printf("RESULT x%d %dx%d lech=%.2f\n", f, W, H, d / 60000);
+            if (d / 60000 > 8) return 1;
+        }
+    }
+    { // Chạm vật: so vùng AI khoanh với khung cửa sổ và cửa ra vào đã biết
+        HTPNSegmenter *g = [[HTPNSegmenter alloc] initWithFolder:[NSURL fileURLWithPath:@(argv[1])].URLByDeletingLastPathComponent cpuOnly:YES error:&e];
+        NSDate *t = NSDate.date;
+        if (!g || ![g setImage:CGBitmapContextCreateImage(clean) error:&e]) { NSLog(@"sam: %@", e); return 1; }
+        printf("RESULT sam encode %.1fs\n", -t.timeIntervalSinceNow);
+        CGContextRef show = load([dir stringByAppendingPathComponent:@"clean.jpg"]); uint8_t *sp = (uint8_t *)CGBitmapContextGetData(show);
+        CGPoint tap[] = { { 380, 420 }, { 1435, 480 } }; CGRect want[] = { { { 250, 250 }, { 510, 450 } }, { { 1250, 300 }, { 370, 650 } } };
+        for (int k = 0; k < 2; k++) {
+            int mw = 0, mh = 0; NSData *d = [g maskAt:CGPointMake(tap[k].x / w, tap[k].y / h) width:&mw height:&mh error:&e];
+            if (!d) { NSLog(@"sam tap %d: %@", k, e); return 1; }
+            const uint8_t *q = (const uint8_t *)d.bytes; double both = 0, any = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                bool a = q[(y * mh / h) * mw + x * mw / w] > 0, b = CGRectContainsPoint(want[k], CGPointMake(x, y));
+                both += a && b; any += a || b; if (a) sp[(y * w + x) * 4] = 255;
+            }
+            printf("RESULT cham %d %dx%d trung=%.2f\n", k, mw, mh, both / any);
+            if (both / any < 0.4) bad = 1;
+        }
+        save(show, @"/tmp/cham.jpg");
     }
     return bad;
 } }

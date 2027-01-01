@@ -16,21 +16,29 @@ jobs:
       - uses: actions/cache@v4
         id: c
         with:
-          path: Sharp.mlpackage
-          key: sharp-${{ hashFiles('tools/convert_sr.py') }}
+          path: |
+            Sharp.mlpackage
+            SamEnc.mlpackage
+            SamDec.mlpackage
+          key: models-${{ hashFiles('tools/convert_*.py') }}
       - uses: actions/setup-python@v5
         if: steps.c.outputs.cache-hit != 'true'
         with:
           python-version: '3.11'
       - if: steps.c.outputs.cache-hit != 'true'
         run: |
-          pip install -q "numpy<2" torch==2.4.0 --extra-index-url https://download.pytorch.org/whl/cpu
-          pip install -q coremltools==8.1
+          pip install -q "numpy<2" torch==2.4.0 torchvision==0.19.0 --extra-index-url https://download.pytorch.org/whl/cpu
+          pip install -q coremltools==8.1 timm==0.9.12
           python tools/convert_sr.py
+          git clone -q https://github.com/ChaoningZhang/MobileSAM && git -C MobileSAM checkout -q f706ad9c4eb7f219c00d9050e46328518ffb65d2
+          python tools/convert_sam.py
       - uses: actions/upload-artifact@v4
         with:
-          name: sharp-model
-          path: Sharp.mlpackage
+          name: ai-models
+          path: |
+            Sharp.mlpackage
+            SamEnc.mlpackage
+            SamDec.mlpackage
           retention-days: 3
 
   build:
@@ -52,8 +60,7 @@ jobs:
           key: lama-d0541f60
       - uses: actions/download-artifact@v4
         with:
-          name: sharp-model
-          path: Sharp.mlpackage
+          name: ai-models
       - name: Tai model AI
         run: |
           bash get_model.sh
@@ -63,10 +70,10 @@ jobs:
           head -c 300 Resources/LaMa.mlmodelc/model.mil || true
       - name: Thu AI tren anh mau
         run: |
-          clang++ -std=c++14 -O2 -fobjc-arc -o /tmp/lt tests/lama_test.mm HTPNLama.mm HTPNSharp.mm Inpaint.cpp -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO
-          mkdir -p /tmp/mac && xcrun coremlcompiler compile LaMa.mlpackage /tmp/mac && xcrun coremlcompiler compile Sharp.mlpackage /tmp/mac
+          clang++ -std=c++14 -O2 -fobjc-arc -o /tmp/lt tests/lama_test.mm HTPNLama.mm HTPNSharp.mm HTPNSegment.mm Inpaint.cpp -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics -framework ImageIO
+          mkdir -p /tmp/mac && xcrun coremlcompiler compile LaMa.mlpackage /tmp/mac && for m in Sharp SamEnc SamDec; do xcrun coremlcompiler compile $m.mlpackage /tmp/mac; done
           /tmp/lt /tmp/mac/LaMa.mlmodelc tests /tmp/mac/Sharp.mlmodelc
-          for n in ai nhanh net; do echo "IMG $n $(base64 -i /tmp/$n.jpg | tr -d '\n')"; done
+          for n in ai nhanh net cham; do echo "IMG $n $(base64 -i /tmp/$n.jpg | tr -d '\n')"; done
       - name: Build
         run: |
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
@@ -75,6 +82,8 @@ jobs:
           make package FINALPACKAGE=1 PACKAGE_VERSION="$VERSION"
           ls -l packages
           mkdir /tmp/d && cd /tmp/d && ar -x "$GITHUB_WORKSPACE"/packages/*.deb && tar -xf control.tar.* && cat control && tar -xvf data.tar.*
+          ldid -e var/jb/Applications/XoalogoHTPN.app/PlugIns/XoalogoShare.appex/XoalogoShare
+          plutil -p var/jb/Applications/XoalogoHTPN.app/PlugIns/XoalogoShare.appex/Info.plist
           ldid -e var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
           lipo -info var/jb/Applications/XoalogoHTPN.app/XoalogoHTPN
       - name: Dua deb len Release

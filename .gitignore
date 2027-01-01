@@ -7,3 +7,7 @@ Resources/LaMa.mlmodelc/
 Sharp.mlpackage/
 Resources/Sharp.mlmodelc/
 *.pth
+SamEnc.mlpackage/
+SamDec.mlpackage/
+Resources/Sam*.mlmodelc/
+MobileSAM/

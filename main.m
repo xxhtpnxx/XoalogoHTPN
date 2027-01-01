@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "HTPNPicker.h"
+#import "HTPNSource.h"
 
 static NSString *HTPNLogPath(void) {
     return [NSTemporaryDirectory() stringByAppendingPathComponent:@"XoalogoHTPN.log"];
@@ -20,6 +21,12 @@ static void HTPNOnException(NSException *e) {
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[HTPNPicker new]];
     [self.window makeKeyAndVisible];
     dispatch_async(dispatch_get_main_queue(), ^{ [self showLastCrash]; });
+    return YES;
+}
+
+// App khác mở thẳng file ảnh, hoặc phần Chia sẻ gọi app lên (xoalogohtpn://). Màn chọn ảnh sẽ tự hỏi khi app hiện lên.
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary *)options {
+    if (url.isFileURL) [HTPNInbox importURL:url];
     return YES;
 }
 
