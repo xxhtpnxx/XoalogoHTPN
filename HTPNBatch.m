@@ -1,3 +1,5 @@
+#import <objc/message.h>
+#import <notify.h>
 #import "HTPNBatch.h"
 #import <ImageIO/ImageIO.h>
 #import "Inpaint.h"
@@ -148,6 +150,43 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel
 }
 
 #pragma mark - Chạy hàng loạt
+
+// ---- ảnh nhận từ CopyHTPN (tên có "cp~<mã tin>~<số ảnh>"): sửa xong ghi trả về, CopyHTPN tự thay vào tin ----
+static NSString *const kHTPNReturn = @"/var/mobile/Library/XoalogoReturn";
+static BOOL HTPNCPParse(NSString *file, NSString **uid, NSInteger *k) {
+    NSRange r = [file rangeOfString:@"cp~"];
+    if (r.location == NSNotFound) return NO;
+    NSArray *p = [[file.stringByDeletingPathExtension substringFromIndex:r.location + 3] componentsSeparatedByString:@"~"];
+    if (p.count < 2 || ![p[0] length]) return NO;
+    *uid = p[0]; *k = [p.lastObject integerValue];
+    return YES;
+}
+static BOOL HTPNCPReturn(HTPNSource *orig, NSData *out) {
+    NSString *uid; NSInteger k;
+    if (!orig.file || !out || !HTPNCPParse(orig.file, &uid, &k)) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *d = [kHTPNReturn stringByAppendingPathComponent:uid];
+    [fm createDirectoryAtPath:d withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions: @0777 } error:nil];
+    NSString *tmp = [d stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp-%ld.jpg", (long)k]];
+    if (![out writeToFile:tmp atomically:YES]) return NO;
+    NSString *dst = [d stringByAppendingPathComponent:[NSString stringWithFormat:@"%ld.jpg", (long)k]];
+    [fm removeItemAtPath:dst error:nil];
+    return [fm moveItemAtPath:tmp toPath:dst error:nil];
+}
+static NSString *HTPNCPFrom(NSArray<HTPNSource *> *list) {   // app đã gửi ảnh sang (để có nút quay lại)
+    for (HTPNSource *s in list) { NSString *uid; NSInteger k;
+        if (s.file && HTPNCPParse(s.file, &uid, &k)) {
+            NSString *b = [NSString stringWithContentsOfFile:[[kHTPNReturn stringByAppendingPathComponent:uid] stringByAppendingPathComponent:@"from.txt"] encoding:NSUTF8StringEncoding error:nil];
+            return b.length ? b : @"com.apple.springboard";
+        } }
+    return nil;
+}
+static void HTPNOpenApp(NSString *bid) {
+    if (!bid.length) return;
+    id ws = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
+    SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if ([ws respondsToSelector:open]) ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, open, bid);
+}
 
 static void HTPNAlert(UIViewController *vc, NSString *t, NSString *m) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:t message:m preferredStyle:UIAlertControllerStyleAlert];
@@ -318,6 +357,8 @@ static void HTPNWaitActive(void) { while (HTPNInBackground) [NSThread sleepForTi
         }
         BOOL onCPU = NO;
         NSString *why = nil;
+        __block NSUInteger cpDone = 0;
+        NSString *cpFrom = HTPNCPFrom(job.sources);
         // Lần lượt từng ảnh: ảnh 48MP rất tốn RAM nên không chạy song song.
         while (job.next < total && !cancelled) @autoreleasepool {
             HTPNWaitActive();
@@ -342,7 +383,8 @@ static void HTPNWaitActive(void) { while (HTPNInBackground) [NSThread sleepForTi
                     onCPU = YES; // GPU lỗi thì chuyển hẳn sang CPU, chậm hơn nhưng chắc
                     if (!load(YES)) break;
                 }
-                if (out) saved = [PHPhotoLibrary.sharedPhotoLibrary performChangesAndWait:^{ // ảnh mới, ảnh gốc giữ nguyên
+                if (out && HTPNCPReturn(orig, out)) { saved = YES; cpDone++; } // ảnh của CopyHTPN: trả về tin, không thêm vào thư viện
+                else if (out) saved = [PHPhotoLibrary.sharedPhotoLibrary performChangesAndWait:^{ // ảnh mới, ảnh gốc giữ nguyên
                     PHAssetCreationRequest *r = [PHAssetCreationRequest creationRequestForAsset];
                     [r addResourceWithType:PHAssetResourceTypePhoto data:out options:nil];
                     if (orig.asset.creationDate) r.creationDate = orig.asset.creationDate;
@@ -356,13 +398,21 @@ static void HTPNWaitActive(void) { while (HTPNInBackground) [NSThread sleepForTi
             job.tries = 0;
             [job saveProgress];
         }
-        NSMutableString *m = [NSMutableString stringWithFormat:@"Đã lưu %lu ảnh mới. Ảnh gốc vẫn giữ nguyên.", (unsigned long)job.ok];
+        if (cpDone) notify_post("com.htpn.xoalogo/returned");   // CopyHTPN nhận ảnh về thay vào tin
+        NSMutableString *m = cpFrom ? [NSMutableString stringWithFormat:@"Đã gửi %lu ảnh đã sửa về tin trong CopyHTPN. Ảnh gốc của tin vẫn giữ để lấy lại.", (unsigned long)job.ok]
+                                    : [NSMutableString stringWithFormat:@"Đã lưu %lu ảnh mới. Ảnh gốc vẫn giữ nguyên.", (unsigned long)job.ok];
         if (job.fail) [m appendFormat:@"\nLỗi %lu ảnh: %@.", (unsigned long)job.fail, why ?: @"không rõ"];
         if (job.limited) [m appendFormat:@"\n%lu ảnh quá lớn nên chỉ phóng tới mức máy chịu được.", (unsigned long)job.limited];
         if (job.next >= total) {
             [HTPNInbox finish:job.sources];
             [HTPNJob clearState];
-            finish(^{ HTPNAlert(vc, @"Xong", m); });
+            if (cpFrom) finish(^{   // có nút quay lại app đang đăng tin
+                UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xong" message:m preferredStyle:UIAlertControllerStyleAlert];
+                [a addAction:[UIAlertAction actionWithTitle:@"↩︎ Quay lại app" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { HTPNOpenApp(cpFrom); }]];
+                [a addAction:[UIAlertAction actionWithTitle:@"Ở lại" style:UIAlertActionStyleCancel handler:nil]];
+                [vc presentViewController:a animated:YES completion:nil];
+            });
+            else finish(^{ HTPNAlert(vc, @"Xong", m); });
             return;
         }
         finish(^{

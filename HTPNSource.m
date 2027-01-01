@@ -64,6 +64,9 @@
     NSString *ext = path.pathExtension.length ? path.pathExtension : @"jpg";
     // Tên có thời gian ở đầu để giữ đúng thứ tự nhận.
     NSString *name = [NSString stringWithFormat:@"%013.0f-%@.%@", NSDate.date.timeIntervalSince1970 * 1000, [NSUUID.UUID.UUIDString substringToIndex:8], ext];
+    NSString *base = path.lastPathComponent.stringByDeletingPathExtension;
+    if ([base hasPrefix:@"cp~"])   // ảnh từ CopyHTPN: giữ mã tin + số ảnh để sửa xong gửi trả về đúng tin
+        name = [NSString stringWithFormat:@"%013.0f-%@-%@.%@", NSDate.date.timeIntervalSince1970 * 1000, [NSUUID.UUID.UUIDString substringToIndex:8], base, ext];
     NSURL *to = [self.folder URLByAppendingPathComponent:name];
     NSFileManager *fm = NSFileManager.defaultManager;
     if (![fm moveItemAtPath:path toPath:to.path error:nil]) [fm copyItemAtPath:path toPath:to.path error:nil];
