@@ -91,8 +91,24 @@
     if (s) [url stopAccessingSecurityScopedResource];
 }
 
++ (NSArray<NSString *> *)finished { return [NSUserDefaults.standardUserDefaults stringArrayForKey:@"inboxDone"] ?: @[]; }
+
 + (NSArray<NSString *> *)names {
-    return [[NSFileManager.defaultManager contentsOfDirectoryAtPath:self.folder.path error:nil] sortedArrayUsingSelector:@selector(compare:)] ?: @[];
+    NSMutableArray *r = [([NSFileManager.defaultManager contentsOfDirectoryAtPath:self.folder.path error:nil] ?: @[]) mutableCopy];
+    [r removeObjectsInArray:self.finished];
+    return [r sortedArrayUsingSelector:@selector(compare:)];
+}
+
+// Màn tô có thể vẫn đang mở các ảnh này nên chưa xoá file ngay.
++ (void)finish:(NSArray<HTPNSource *> *)list {
+    NSMutableArray *r = [self.finished mutableCopy];
+    for (HTPNSource *s in list) if (s.file) [r addObject:s.file];
+    [NSUserDefaults.standardUserDefaults setObject:r forKey:@"inboxDone"];
+}
+
++ (void)purgeFinished {
+    for (NSString *n in self.finished) [NSFileManager.defaultManager removeItemAtURL:[self.folder URLByAppendingPathComponent:n] error:nil];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"inboxDone"];
 }
 
 + (void)remove:(NSArray<HTPNSource *> *)list {

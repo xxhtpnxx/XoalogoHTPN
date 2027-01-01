@@ -54,11 +54,11 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!src) return nil;
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
-    NSInteger maxSide = MAX([props[(__bridge id)kCGImagePropertyPixelWidth] integerValue], [props[(__bridge id)kCGImagePropertyPixelHeight] integerValue]);
+    NSInteger fullSide = MAX([props[(__bridge id)kCGImagePropertyPixelWidth] integerValue], [props[(__bridge id)kCGImagePropertyPixelHeight] integerValue]);
     NSDictionary *opt = @{ (__bridge id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
                            (__bridge id)kCGImageSourceCreateThumbnailWithTransform: @YES, // xoay đúng theo EXIF
-                           (__bridge id)kCGImageSourceThumbnailMaxPixelSize: @(maxSide) };
-    CGImageRef img = maxSide > 0 ? CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opt) : NULL;
+                           (__bridge id)kCGImageSourceThumbnailMaxPixelSize: @(fullSide) };
+    CGImageRef img = fullSide > 0 ? CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opt) : NULL;
     CFRelease(src);
     if (!img) return nil;
 
@@ -356,7 +356,7 @@ static void HTPNWaitActive(void) { while (HTPNInBackground) [NSThread sleepForTi
         if (job.fail) [m appendFormat:@"\nLỗi %lu ảnh: %@.", (unsigned long)job.fail, why ?: @"không rõ"];
         if (job.limited) [m appendFormat:@"\n%lu ảnh quá lớn nên chỉ phóng tới mức máy chịu được.", (unsigned long)job.limited];
         if (job.next >= total) {
-            [HTPNInbox remove:job.sources];
+            [HTPNInbox finish:job.sources];
             [HTPNJob clearState];
             finish(^{ HTPNAlert(vc, @"Xong", m); });
             return;

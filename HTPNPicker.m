@@ -139,7 +139,7 @@ typedef NS_ENUM(NSInteger, HTPNFilter) { HTPNFilterAll, HTPNFilterToday, HTPNFil
 // Việc đang chờ: ảnh vừa nhận từ app khác, rồi tới loạt ảnh làm dở lần trước.
 - (void)checkPending {
     UINavigationController *nav = self.navigationController;
-    if (HTPNBatch.running || nav.presentedViewController || !self.viewIfLoaded.window && nav.topViewController == self) return;
+    if (HTPNBatch.running || nav.presentedViewController || (!self.viewIfLoaded.window && nav.topViewController == self)) return;
     if (!self.observing) return; // chưa có quyền xem ảnh, tải xong sẽ gọi lại
     [HTPNInbox collect];
     HTPNJob *job = [HTPNJob saved];

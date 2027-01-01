@@ -17,6 +17,7 @@ static void HTPNOnException(NSException *e) {
 @implementation HTPNAppDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     NSSetUncaughtExceptionHandler(HTPNOnException);
+    [HTPNInbox purgeFinished];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[HTPNPicker new]];
     [self.window makeKeyAndVisible];

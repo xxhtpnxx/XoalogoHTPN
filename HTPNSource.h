@@ -17,5 +17,7 @@
 + (void)collect;                        // gom ảnh mà phần Chia sẻ vừa nhận về hộp của app
 + (void)importURL:(NSURL *)url;         // app khác mở thẳng file
 + (NSArray<NSString *> *)names;         // mọi file đang nằm trong hộp
++ (void)finish:(NSArray<HTPNSource *> *)list; // đã xử lý xong: không hỏi lại nữa, xoá file ở lần mở app sau
++ (void)purgeFinished;
 + (void)remove:(NSArray<HTPNSource *> *)list;
 @end
