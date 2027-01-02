@@ -1,4 +1,5 @@
 #import "HTPNPreview.h"
+#import "Dehaze.h"
 #import "Light.h"
 #import "Style.h"
 #import "HTPNStyleBar.h"
@@ -9,8 +10,8 @@
 @property (nonatomic, strong) UIImage *original;
 @property (nonatomic, strong) UIView *stage, *beforeClip, *line;
 @property (nonatomic, strong) UIImageView *before, *after, *knob;
-@property (nonatomic, strong) UILabel *tagBefore, *tagAfter, *lightLabel, *colorLabel;
-@property (nonatomic, strong) UISegmentedControl *lightBar, *colorBar;
+@property (nonatomic, strong) UILabel *tagBefore, *tagAfter, *hazeLabel, *lightLabel, *colorLabel;
+@property (nonatomic, strong) UISegmentedControl *hazeBar, *lightBar, *colorBar;
 @property (nonatomic, strong) HTPNStyleBar *styles;
 @property (nonatomic, strong) UIButton *prev, *next;
 @property (nonatomic, strong) UIActivityIndicatorView *spin;
@@ -78,14 +79,16 @@
     [self.stage addGestureRecognizer:pan];
     [self.stage addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
 
+    self.hazeLabel = [self label:@"Khử mờ" tag:NO];
     self.lightLabel = [self label:@"Làm sáng" tag:NO];
     self.colorLabel = [self label:@"Khử ám đèn" tag:NO];
-    self.lightLabel.font = self.colorLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.hazeLabel.font = self.lightLabel.font = self.colorLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.hazeBar = [self bar:HTPNPreview.lightNames value:self.haze];
     self.lightBar = [self bar:HTPNPreview.lightNames value:self.light];
     self.colorBar = [self bar:HTPNPreview.colorNames value:self.color];
     self.prev = [self arrow:@"chevron.left" label:@"Ảnh trước" action:@selector(goPrev)];
     self.next = [self arrow:@"chevron.right" label:@"Ảnh sau" action:@selector(goNext)];
-    for (UIView *v in @[ self.lightLabel, self.lightBar, self.colorLabel, self.colorBar, self.prev, self.next ]) [self.view addSubview:v];
+    for (UIView *v in @[ self.hazeLabel, self.hazeBar, self.lightLabel, self.lightBar, self.colorLabel, self.colorBar, self.prev, self.next ]) [self.view addSubview:v];
     self.styles = [HTPNStyleBar new];
     self.styles.style = self.style;
     self.styles.amount = self.amount;
@@ -103,15 +106,18 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect r = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
-    CGFloat x = CGRectGetMinX(r) + 20, w = r.size.width - 40, tag = 92, y = CGRectGetMaxY(r) - HTPNStyleBar.height - 92;
+    CGFloat x = CGRectGetMinX(r) + 20, w = r.size.width - 40, tag = 92, y = CGRectGetMaxY(r) - HTPNStyleBar.height - 132;
     self.prev.frame = CGRectMake(CGRectGetMinX(r) + 8, y - 48, 64, 44);
     self.next.frame = CGRectMake(CGRectGetMaxX(r) - 72, y - 48, 64, 44);
     self.styles.frame = CGRectMake(x, y, w, HTPNStyleBar.height);
     CGFloat z = y + HTPNStyleBar.height + 6;
+    self.hazeLabel.frame = CGRectMake(x, z, tag, 32);
+    self.hazeBar.frame = CGRectMake(x + tag, z, w - tag, 32);
+    z += 41;
     self.lightLabel.frame = CGRectMake(x, z, tag, 32);
     self.lightBar.frame = CGRectMake(x + tag, z, w - tag, 32);
-    self.colorLabel.frame = CGRectMake(x, z + 42, tag, 32);
-    self.colorBar.frame = CGRectMake(x + tag, z + 42, w - tag, 32);
+    self.colorLabel.frame = CGRectMake(x, z + 41, tag, 32);
+    self.colorBar.frame = CGRectMake(x + tag, z + 41, w - tag, 32);
     CGRect area = CGRectMake(CGRectGetMinX(r), CGRectGetMinY(r) + 6, r.size.width, MAX(60, y - 54 - CGRectGetMinY(r) - 6));
     self.spin.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
     CGSize i = self.original ? self.original.size : area.size;
@@ -168,6 +174,7 @@
 }
 
 - (void)changed {
+    self.haze = self.hazeBar.selectedSegmentIndex;
     self.light = self.lightBar.selectedSegmentIndex;
     self.color = self.colorBar.selectedSegmentIndex;
     self.style = self.styles.style;
@@ -179,7 +186,7 @@
 - (void)render {
     UIImage *img = self.original;
     if (!img) return;
-    NSInteger t = ++self.ticket, light = self.light, color = self.color, style = self.style;
+    NSInteger t = ++self.ticket, haze = self.haze, light = self.light, color = self.color, style = self.style;
     float amount = self.amount;
     [self.spin startAnimating];
     dispatch_async(self.queue, ^{ @autoreleasepool {
@@ -191,6 +198,7 @@
         UIImage *out = img;
         if (c) {
             CGContextDrawImage(c, CGRectMake(0, 0, w, h), img.CGImage);
+            HTPNDehaze(CGBitmapContextGetData(c), (int)w, (int)h, (int)(w * 4), (int)haze);
             HTPNEnhance(CGBitmapContextGetData(c), (int)w, (int)h, (int)(w * 4), (int)light, (int)color);
             HTPNApplyStyle(CGBitmapContextGetData(c), (int)w, (int)h, (int)(w * 4), (int)style, amount);
             CGImageRef o = CGBitmapContextCreateImage(c);

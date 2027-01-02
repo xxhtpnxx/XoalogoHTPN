@@ -6,7 +6,7 @@
 @property (nonatomic) BOOL erase;
 @property (nonatomic, strong) NSArray<HTPNSource *> *sources;
 @property (nonatomic, copy) void (^start)(HTPNJob *);
-@property (nonatomic, strong) UISegmentedControl *light, *color, *sharp, *size;
+@property (nonatomic, strong) UISegmentedControl *haze, *light, *color, *sharp, *size;
 @property (nonatomic, strong) HTPNStyleBar *styles;
 @property (nonatomic, strong) UILabel *note;
 @end
@@ -54,6 +54,7 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     __weak typeof(self) ws = self;
     self.styles.onChange = ^{ [ws changed]; };
     [self.sources.firstObject preview:^(UIImage *img) { if (img && !ws.styles.image) ws.styles.image = img; }];
+    self.haze = [self choices:HTPNPreview.lightNames key:@"haze" fallback:0];
     self.light = [self choices:HTPNPreview.lightNames key:@"light" fallback:0];
     self.color = [self choices:HTPNPreview.colorNames key:@"color" fallback:0];
     self.sharp = [self choices:@[ @"Không", @"Giữ cỡ", @"x2", @"x3", @"x4", @"x5" ] key:@"sharp" fallback:0];
@@ -64,10 +65,10 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     look.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     look.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     [look addTarget:self action:@selector(preview) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *s = [[UIStackView alloc] initWithArrangedSubviews:@[ [self label:@"Kiểu màu" small:NO], self.styles, look, [self label:@"Làm sáng" small:NO], self.light, [self label:@"Khử ám đèn" small:NO], self.color, [self label:@"Làm nét bằng AI" small:NO], self.sharp, [self label:@"Cỡ ảnh lưu ra (cạnh dài, px)" small:NO], self.size, self.note ]];
+    UIStackView *s = [[UIStackView alloc] initWithArrangedSubviews:@[ [self label:@"Kiểu màu" small:NO], self.styles, look, [self label:@"Khử mờ (sương, chói)" small:NO], self.haze, [self label:@"Làm sáng" small:NO], self.light, [self label:@"Khử ám đèn" small:NO], self.color, [self label:@"Làm nét bằng AI" small:NO], self.sharp, [self label:@"Cỡ ảnh lưu ra (cạnh dài, px)" small:NO], self.size, self.note ]];
     s.axis = UILayoutConstraintAxisVertical;
     s.spacing = 10;
-    for (UIView *v in @[ look, self.light, self.color, self.sharp ]) [s setCustomSpacing:20 afterView:v];
+    for (UIView *v in @[ look, self.haze, self.light, self.color, self.sharp ]) [s setCustomSpacing:20 afterView:v];
     [s setCustomSpacing:18 afterView:self.size];
     s.translatesAutoresizingMaskIntoConstraints = NO;
     UIScrollView *sc = [UIScrollView new]; // máy màn nhỏ vẫn cuộn xuống được
@@ -86,13 +87,14 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
 - (void)preview {
     HTPNPreview *p = [HTPNPreview new];
     p.sources = self.sources;
+    p.haze = self.haze.selectedSegmentIndex;
     p.light = self.light.selectedSegmentIndex;
     p.color = self.color.selectedSegmentIndex;
     p.style = self.styles.style;
     p.amount = self.styles.amount;
     __weak typeof(self) ws = self;
     p.onChange = ^(HTPNPreview *q) {
-        ws.light.selectedSegmentIndex = q.light; ws.color.selectedSegmentIndex = q.color;
+        ws.haze.selectedSegmentIndex = q.haze; ws.light.selectedSegmentIndex = q.light; ws.color.selectedSegmentIndex = q.color;
         ws.styles.style = q.style; ws.styles.amount = q.amount;
         [ws changed];
     };
@@ -102,7 +104,7 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
 
 - (void)changed {
     NSInteger f = self.sharp.selectedSegmentIndex, z = self.size.selectedSegmentIndex;
-    BOOL tone = self.light.selectedSegmentIndex > 0 || self.color.selectedSegmentIndex > 0 || self.styles.style > 0;
+    BOOL tone = self.haze.selectedSegmentIndex > 0 || self.light.selectedSegmentIndex > 0 || self.color.selectedSegmentIndex > 0 || self.styles.style > 0;
     self.navigationItem.rightBarButtonItem.enabled = self.erase || tone || f > 0 || z > 0;
     NSString *t = @"Ảnh gốc luôn được giữ nguyên.";
     if (!self.navigationItem.rightBarButtonItem.enabled) t = @"Chọn ít nhất một mục để chạy.";
@@ -117,6 +119,7 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     NSInteger f = self.sharp.selectedSegmentIndex, z = self.size.selectedSegmentIndex;
     [NSUserDefaults.standardUserDefaults setInteger:f forKey:[self key:@"sharp"]];
     [NSUserDefaults.standardUserDefaults setInteger:z forKey:[self key:@"size"]];
+    [NSUserDefaults.standardUserDefaults setInteger:self.haze.selectedSegmentIndex forKey:[self key:@"haze"]];
     [NSUserDefaults.standardUserDefaults setInteger:self.light.selectedSegmentIndex forKey:[self key:@"light"]];
     [NSUserDefaults.standardUserDefaults setInteger:self.color.selectedSegmentIndex forKey:[self key:@"color"]];
     [NSUserDefaults.standardUserDefaults setInteger:self.styles.style forKey:[self key:@"style"]];
@@ -124,6 +127,7 @@ static const NSInteger kSides[] = { 0, 2048, 1280 };
     HTPNJob *j = [HTPNJob new];
     j.style = self.styles.style; j.amount = self.styles.amount;
     j.sources = self.sources;
+    j.haze = self.haze.selectedSegmentIndex;
     j.light = self.light.selectedSegmentIndex; j.color = self.color.selectedSegmentIndex;
     j.sharpen = f; j.maxSide = kSides[z];
     void (^start)(HTPNJob *) = self.start;

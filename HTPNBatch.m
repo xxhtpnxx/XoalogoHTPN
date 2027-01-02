@@ -3,6 +3,7 @@
 #import "HTPNBatch.h"
 #import <ImageIO/ImageIO.h>
 #import "Inpaint.h"
+#import "Dehaze.h"
 #import "Light.h"
 #import "Style.h"
 #import "HTPNLama.h"
@@ -93,6 +94,7 @@ static NSData *HTPNProcess(NSData *data, NSArray<HTPNStroke *> *strokes, MLModel
         if (done) {
             if (mc) { CGContextRelease(mc); mc = NULL; }
             free(mask); mask = NULL;
+            HTPNDehaze(px, (int)w, (int)h, (int)(w * 4), (int)job.haze); // khử mờ trước rồi mới tới sáng và màu
             HTPNEnhance(px, (int)w, (int)h, (int)(w * 4), (int)job.light, (int)job.color); // trước khi làm nét, để AI khử luôn hạt nổi lên
             HTPNApplyStyle(px, (int)w, (int)h, (int)(w * 4), (int)job.style, job.amount);
             uint8_t *big = NULL;
@@ -241,7 +243,7 @@ static id HTPNRead(NSString *name) {
         }
         [use addObject:ids];
     }
-    NSMutableDictionary *d = [@{ @"src": src, @"ai": @(self.useAI), @"sharp": @(self.sharpen), @"light": @(self.light), @"color": @(self.color), @"style": @(self.style), @"amount": @(self.amount), @"max": @(self.maxSide) } mutableCopy];
+    NSMutableDictionary *d = [@{ @"src": src, @"ai": @(self.useAI), @"sharp": @(self.sharpen), @"haze": @(self.haze), @"light": @(self.light), @"color": @(self.color), @"style": @(self.style), @"amount": @(self.amount), @"max": @(self.maxSide) } mutableCopy];
     if (self.strokes) { d[@"pool"] = pool; d[@"use"] = use; }
     [self saveProgress];
     HTPNWrite(d, @"job.plist");
@@ -285,6 +287,7 @@ static id HTPNRead(NSString *name) {
         }
         j.strokes = all;
     }
+    j.haze = [d[@"haze"] integerValue];
     j.light = [d[@"light"] integerValue]; j.color = [d[@"color"] integerValue]; j.style = [d[@"style"] integerValue]; j.amount = [d[@"amount"] floatValue];
     j.useAI = [d[@"ai"] boolValue]; j.sharpen = [d[@"sharp"] integerValue]; j.maxSide = [d[@"max"] integerValue];
     j.next = [g[@"next"] unsignedIntegerValue]; j.ok = [g[@"ok"] unsignedIntegerValue]; j.fail = [g[@"fail"] unsignedIntegerValue];

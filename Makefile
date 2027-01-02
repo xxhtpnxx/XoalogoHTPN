@@ -8,7 +8,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = XoalogoHTPN
 
-XoalogoHTPN_FILES = main.m HTPNPicker.m HTPNDateRange.m HTPNEditor.m HTPNBatch.m HTPNSource.m HTPNRunSheet.m HTPNPreview.m HTPNStyleBar.m HTPNSegment.mm HTPNLama.mm HTPNSharp.mm Inpaint.cpp Light.cpp Style.cpp
+XoalogoHTPN_FILES = main.m HTPNPicker.m HTPNDateRange.m HTPNEditor.m HTPNBatch.m HTPNSource.m HTPNRunSheet.m HTPNPreview.m HTPNStyleBar.m HTPNSegment.mm HTPNLama.mm HTPNSharp.mm Inpaint.cpp Light.cpp Dehaze.cpp Style.cpp
 XoalogoHTPN_CFLAGS = -fobjc-arc -O3 -Wno-unused-command-line-argument -Wno-error
 XoalogoHTPN_CCFLAGS = -std=c++14 -O3
 XoalogoHTPN_FRAMEWORKS = UIKit Foundation CoreGraphics ImageIO Photos CoreML CoreVideo
